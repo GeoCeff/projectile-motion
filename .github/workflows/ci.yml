@@ -20,3 +20,6 @@ jobs:
 
       - name: Check app JavaScript syntax
         run: node --check mobile_app/app.js
+
+      - name: Run free-fall unit tests
+        run: node tests/freefall.test.js

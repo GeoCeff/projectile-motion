@@ -17,7 +17,7 @@ An interactive browser-based physics lab for exploring projectile motion with an
 - Supports auto-updating graphs, manual reruns, reset, CSV export, and per-chart PNG downloads.
 - Creates shareable links that preserve the current simulation values.
 - Includes lightweight web app manifest metadata for install/bookmark support.
-- Runs a GitHub Actions syntax check on pushes and pull requests.
+- Runs GitHub Actions syntax and free-fall simulation checks on pushes and pull requests.
 - Runs entirely in the browser with no build step.
 
 ## Live App
@@ -66,7 +66,9 @@ The drag force is applied opposite the direction of motion. Gravity is adjustabl
 .
 |-- index.html               # Root redirect for simple hosting
 |-- .github/workflows/
-|   `-- ci.yml               # JavaScript syntax check
+|   `-- ci.yml               # JavaScript syntax and free-fall checks
+|-- tests/
+|   `-- freefall.test.js     # Dependency-free Node tests for vertical free fall
 |-- mobile_app/
 |   |-- index.html           # App interface
 |   |-- style.css            # Responsive professional UI
@@ -104,6 +106,13 @@ Topics:
 
 ```text
 physics, projectile-motion, simulation, chartjs, javascript, html, css, education, air-resistance, numerical-methods
+```
+
+## Checks
+
+```text
+node --check mobile_app/app.js
+node tests/freefall.test.js
 ```
 
 ## License

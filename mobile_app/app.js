@@ -76,39 +76,57 @@ function getTerminalVelocity({ mass, radius, dragCoeff, rho, gravity }) {
   return Math.sqrt((2 * mass * gravity) / (dragCoeff * rho * area));
 }
 
+function getFallTimeEpsilon(dt, tMax) {
+  return Math.max(dt * 1e-9, Number.EPSILON * Math.max(1, tMax) * 16);
+}
+
 function simulateFall({ mass, radius, dragCoeff, rho, gravity, dt, tMax }) {
   const area = getArea(radius);
-  const t = [];
-  const yNoDrag = [];
-  const vNoDrag = [];
-  const aNoDrag = [];
-  const yDrag = [];
-  const vDrag = [];
-  const aDrag = [];
+  const t = [0];
+  const yNoDrag = [0];
+  const vNoDrag = [0];
+  const aNoDrag = [-gravity];
+  const yDrag = [0];
+  const vDrag = [0];
+  const aDrag = [-gravity];
 
+  let time = 0;
   let y1 = 0;
   let v1 = 0;
   let y2 = 0;
   let v2 = 0;
 
-  for (let index = 0; index <= Math.ceil(tMax / dt) && index < maxIterations; index += 1) {
-    const time = index * dt;
-    t.push(time);
+  const timeEpsilon = getFallTimeEpsilon(dt, tMax);
+  const getDragAcceleration = (velocity) =>
+    -gravity - (0.5 * dragCoeff * rho * area * velocity * Math.abs(velocity)) / mass;
+
+  for (let index = 1; index < maxIterations && time < tMax; index += 1) {
+    const candidateTime = index * dt;
+    const isFinalStep = candidateTime >= tMax - timeEpsilon;
+    const nextTime = isFinalStep ? tMax : candidateTime;
+    const step = nextTime - time;
+
+    if (step <= 0) {
+      break;
+    }
 
     const a1 = -gravity;
-    v1 += a1 * dt;
-    y1 += v1 * dt;
+    v1 += a1 * step;
+    y1 += v1 * step;
+
+    const a2 = getDragAcceleration(v2);
+    v2 += a2 * step;
+    y2 += v2 * step;
+
+    time = nextTime;
+
+    t.push(time);
     yNoDrag.push(y1);
     vNoDrag.push(v1);
     aNoDrag.push(a1);
-
-    const drag = (0.5 * dragCoeff * rho * area * v2 * Math.abs(v2)) / mass;
-    const a2 = -gravity - drag;
-    v2 += a2 * dt;
-    y2 += v2 * dt;
     yDrag.push(y2);
     vDrag.push(v2);
-    aDrag.push(a2);
+    aDrag.push(getDragAcceleration(v2));
   }
 
   return { t, yNoDrag, vNoDrag, aNoDrag, yDrag, vDrag, aDrag };
@@ -299,7 +317,10 @@ function validateInputs(values) {
     };
   }
 
-  if (values.tMax / values.dt > maxIterations || values.dt2 < 0.0005) {
+  const fallTimeEpsilon = getFallTimeEpsilon(values.dt, values.tMax);
+  const exceedsFallLimit = !((maxIterations - 1) * values.dt >= values.tMax - fallTimeEpsilon);
+
+  if (exceedsFallLimit || values.dt2 < 0.0005) {
     return {
       valid: false,
       message: 'Use a larger time step or shorter duration so the simulation can finish quickly.'
