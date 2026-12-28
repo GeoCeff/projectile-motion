@@ -42,10 +42,33 @@ const environments = {
   vacuum: { rho: 0, gravity: 9.8 }
 };
 
+const presetLabels = {
+  baseball: 'Baseball',
+  tennis: 'Tennis Ball',
+  pingpong: 'Ping Pong',
+  steel: 'Steel Ball'
+};
+
+const environmentLabels = {
+  earth: 'Earth',
+  moon: 'Moon',
+  mars: 'Mars',
+  vacuum: 'Vacuum'
+};
+
 const inputIds = Object.keys(defaultValues);
 const lastResults = { fall: null, projectile: null };
 const chartsByCanvasId = {};
 const animationState = { playing: false, timer: null, time: 0 };
+const comparisonLabState = {
+  mode: 'objects',
+  isStale: false,
+  lastRenderedKey: null,
+  cache: {
+    objects: { projectileKey: null, projectileByKey: null, fallKey: null, fallByKey: null },
+    environments: { projectileKey: null, projectileByKey: null, fallKey: null, fallByKey: null }
+  }
+};
 let autoRunTimer = null;
 
 Chart.defaults.font.family = 'Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
@@ -153,8 +176,9 @@ function simulateProjectile({ v0, angle, mass, radius, dragCoeff, rho, gravity, 
   let vxTwo = vxOne;
   let vyTwo = vyOne;
 
-  for (let index = 0; y1 >= 0 && index < maxIterations; index += 1) {
-    tNoDrag.push(index * dt);
+  let noDragIterations = 0;
+  for (; y1 >= 0 && noDragIterations < maxIterations; noDragIterations += 1) {
+    tNoDrag.push(noDragIterations * dt);
     xNoDrag.push(x1);
     yNoDrag.push(y1);
     energyNoDrag.push(0.5 * mass * (vxOne * vxOne + vyOne * vyOne) + mass * gravity * y1);
@@ -163,8 +187,9 @@ function simulateProjectile({ v0, angle, mass, radius, dragCoeff, rho, gravity, 
     y1 += vyOne * dt;
   }
 
-  for (let index = 0; y2 >= 0 && index < maxIterations; index += 1) {
-    tDrag.push(index * dt);
+  let dragIterations = 0;
+  for (; y2 >= 0 && dragIterations < maxIterations; dragIterations += 1) {
+    tDrag.push(dragIterations * dt);
     xDrag.push(x2);
     yDrag.push(y2);
     const speed = Math.sqrt(vxTwo * vxTwo + vyTwo * vyTwo);
@@ -177,7 +202,22 @@ function simulateProjectile({ v0, angle, mass, radius, dragCoeff, rho, gravity, 
     y2 += vyTwo * dt;
   }
 
-  return { xNoDrag, yNoDrag, xDrag, yDrag, tNoDrag, tDrag, energyNoDrag, energyDrag };
+  const noDragHitStepLimit = noDragIterations >= maxIterations && y1 >= 0;
+  const dragHitStepLimit = dragIterations >= maxIterations && y2 >= 0;
+
+  return {
+    xNoDrag,
+    yNoDrag,
+    xDrag,
+    yDrag,
+    tNoDrag,
+    tDrag,
+    energyNoDrag,
+    energyDrag,
+    noDragHitStepLimit,
+    dragHitStepLimit,
+    hitStepLimit: noDragHitStepLimit || dragHitStepLimit
+  };
 }
 
 function createChart(context, config) {
@@ -355,12 +395,489 @@ function lastValue(values) {
   return values[values.length - 1];
 }
 
+function maxValue(values) {
+  if (!values.length) {
+    return 0;
+  }
+
+  let max = values[0];
+  for (let index = 1; index < values.length; index += 1) {
+    if (values[index] > max) {
+      max = values[index];
+    }
+  }
+  return max;
+}
+
+function makeCacheKey(parts) {
+  return parts
+    .map((value) => (typeof value === 'number' ? String(value === 0 ? 0 : value) : String(value)))
+    .join('|');
+}
+
+function getCachedEntry(bucket, keyField, dataField, key, computeFn) {
+  if (bucket[keyField] === key && bucket[dataField]) {
+    return bucket[dataField];
+  }
+
+  const data = computeFn();
+  bucket[keyField] = key;
+  bucket[dataField] = data;
+  return data;
+}
+
+function clearComparisonCache() {
+  comparisonLabState.lastRenderedKey = null;
+  comparisonLabState.cache.objects = { projectileKey: null, projectileByKey: null, fallKey: null, fallByKey: null };
+  comparisonLabState.cache.environments = { projectileKey: null, projectileByKey: null, fallKey: null, fallByKey: null };
+}
+
+function getObjectProjectileKey(values) {
+  return makeCacheKey([values.v0, values.angle, values.rho2, values.gravity2, values.dt2]);
+}
+
+function getObjectFallKey(values) {
+  return makeCacheKey([values.rho, values.gravity, values.dt, values.tMax]);
+}
+
+function getEnvironmentProjectileKey(values) {
+  return makeCacheKey([values.v0, values.angle, values.mass2, values.radius2, values.dragCoeff2, values.dt2]);
+}
+
+function getEnvironmentFallKey(values) {
+  return makeCacheKey([values.mass, values.radius, values.dragCoeff, values.dt, values.tMax]);
+}
+
+function summarizeProjectileComparison(projectile) {
+  const noDragHitStepLimit = Boolean(projectile.noDragHitStepLimit);
+  const dragHitStepLimit = Boolean(projectile.dragHitStepLimit);
+  const hitStepLimit = noDragHitStepLimit || dragHitStepLimit;
+  const rangeNoDrag = noDragHitStepLimit ? null : maxValue(projectile.xNoDrag);
+  const rangeDrag = dragHitStepLimit ? null : maxValue(projectile.xDrag);
+  const apexNoDrag = noDragHitStepLimit ? null : maxValue(projectile.yNoDrag);
+  const apexDrag = dragHitStepLimit ? null : maxValue(projectile.yDrag);
+
+  return {
+    rangeNoDrag,
+    rangeDrag,
+    rangeLossPct: hitStepLimit ? null : percentDifference(rangeNoDrag, rangeDrag),
+    flightNoDrag: noDragHitStepLimit ? null : lastValue(projectile.tNoDrag),
+    flightDrag: dragHitStepLimit ? null : lastValue(projectile.tDrag),
+    apexNoDrag,
+    apexDrag,
+    noDragHitStepLimit,
+    dragHitStepLimit,
+    hitStepLimit,
+    completedFlight: !hitStepLimit
+  };
+}
+
+function formatList(labels) {
+  if (labels.length <= 1) {
+    return labels[0] || '';
+  }
+
+  if (labels.length === 2) {
+    return `${labels[0]} and ${labels[1]}`;
+  }
+
+  return `${labels.slice(0, -1).join(', ')}, and ${labels[labels.length - 1]}`;
+}
+
+function getComparisonTableHeadHtml(isObjects) {
+  const firstCol = isObjects ? 'Preset' : 'Environment';
+  return `<tr><th>${firstCol}</th><th>Launch Range (Ideal vs Drag)</th><th>Launch Loss</th><th>Launch Drag Time</th><th>Vertical Fall v_term</th><th>Load</th></tr>`;
+}
+
+function buildComparisonSubtitle(mode, values) {
+  if (mode === 'objects') {
+    const envMatches = isClose(values.gravity, values.gravity2) && isClose(values.rho, values.rho2);
+    const launchPart = `Launch metrics use sports-ball launch settings (${formatNumber(values.v0, 0)} m/s, ${formatNumber(values.angle, 0)} deg, g=${formatNumber(values.gravity2, 2)} m/s^2, rho=${formatNumber(values.rho2, 2)} kg/m^3)`;
+    const fallPart = envMatches
+      ? 'Vertical Fall v_term uses matching fall settings.'
+      : `Vertical Fall v_term uses fall settings (g=${formatNumber(values.gravity, 2)} m/s^2, rho=${formatNumber(values.rho, 2)} kg/m^3).`;
+    return `${launchPart}. ${fallPart}`;
+  }
+
+  const objMatches =
+    isClose(values.mass, values.mass2) &&
+    isClose(values.radius, values.radius2) &&
+    isClose(values.dragCoeff, values.dragCoeff2);
+  const launchPart = `Launch metrics use sports-ball launch object (m=${formatNumber(values.mass2, 4)} kg, r=${formatNumber(values.radius2, 4)} m, C=${formatNumber(values.dragCoeff2, 2)} at ${formatNumber(values.v0, 0)} m/s, ${formatNumber(values.angle, 0)} deg)`;
+  const fallPart = objMatches
+    ? 'Vertical Fall v_term uses matching fall object.'
+    : `Vertical Fall v_term uses fall object (m=${formatNumber(values.mass, 4)} kg, r=${formatNumber(values.radius, 4)} m, C=${formatNumber(values.dragCoeff, 2)}).`;
+  return `${launchPart}. ${fallPart}`;
+}
+
 function percentDifference(ideal, actual) {
   if (!Number.isFinite(ideal) || ideal === 0) {
     return 0;
   }
 
   return ((ideal - actual) / ideal) * 100;
+}
+
+function isClose(a, b, tolerance = 1e-9) {
+  return Math.abs(a - b) <= tolerance;
+}
+
+function setAttrSafe(element, name, value) {
+  if (element && typeof element.setAttribute === 'function') {
+    element.setAttribute(name, value);
+  }
+}
+
+function buildObjectComparisonRows(values) {
+  const bucket = comparisonLabState.cache.objects;
+  const projectileKey = getObjectProjectileKey(values);
+  const fallKey = getObjectFallKey(values);
+
+  const projectileByKey = getCachedEntry(bucket, 'projectileKey', 'projectileByKey', projectileKey, () => {
+    const results = {};
+    Object.entries(presets).forEach(([key, preset]) => {
+      const projectile = simulateProjectile({
+        v0: values.v0,
+        angle: values.angle,
+        mass: preset.mass,
+        radius: preset.radius,
+        dragCoeff: preset.dragCoeff,
+        rho: values.rho2,
+        gravity: values.gravity2,
+        dt: values.dt2
+      });
+      results[key] = summarizeProjectileComparison(projectile);
+    });
+    return results;
+  });
+
+  const fallByKey = getCachedEntry(bucket, 'fallKey', 'fallByKey', fallKey, () => {
+    const results = {};
+    Object.entries(presets).forEach(([key, preset]) => {
+      const fall = simulateFall({
+        mass: preset.mass,
+        radius: preset.radius,
+        dragCoeff: preset.dragCoeff,
+        rho: values.rho,
+        gravity: values.gravity,
+        dt: values.dt,
+        tMax: values.tMax
+      });
+      results[key] = {
+        fallDistanceNoDrag: Math.abs(lastValue(fall.yNoDrag)),
+        fallDistanceDrag: Math.abs(lastValue(fall.yDrag)),
+        terminalSpeed: getTerminalVelocity({
+          mass: preset.mass,
+          radius: preset.radius,
+          dragCoeff: preset.dragCoeff,
+          rho: values.rho,
+          gravity: values.gravity
+        })
+      };
+    });
+    return results;
+  });
+
+  return Object.entries(presets).map(([key, preset]) => ({
+    key,
+    label: presetLabels[key] || key,
+    mass: preset.mass,
+    radius: preset.radius,
+    dragCoeff: preset.dragCoeff,
+    ...projectileByKey[key],
+    ...fallByKey[key],
+    isCurrent:
+      isClose(values.mass2, preset.mass) &&
+      isClose(values.radius2, preset.radius) &&
+      isClose(values.dragCoeff2, preset.dragCoeff)
+  }));
+}
+
+function buildEnvironmentComparisonRows(values) {
+  const bucket = comparisonLabState.cache.environments;
+  const projectileKey = getEnvironmentProjectileKey(values);
+  const fallKey = getEnvironmentFallKey(values);
+
+  const projectileByKey = getCachedEntry(bucket, 'projectileKey', 'projectileByKey', projectileKey, () => {
+    const results = {};
+    Object.entries(environments).forEach(([key, env]) => {
+      const projectile = simulateProjectile({
+        v0: values.v0,
+        angle: values.angle,
+        mass: values.mass2,
+        radius: values.radius2,
+        dragCoeff: values.dragCoeff2,
+        rho: env.rho,
+        gravity: env.gravity,
+        dt: values.dt2
+      });
+      results[key] = summarizeProjectileComparison(projectile);
+    });
+    return results;
+  });
+
+  const fallByKey = getCachedEntry(bucket, 'fallKey', 'fallByKey', fallKey, () => {
+    const results = {};
+    Object.entries(environments).forEach(([key, env]) => {
+      const fall = simulateFall({
+        mass: values.mass,
+        radius: values.radius,
+        dragCoeff: values.dragCoeff,
+        rho: env.rho,
+        gravity: env.gravity,
+        dt: values.dt,
+        tMax: values.tMax
+      });
+      results[key] = {
+        fallDistanceNoDrag: Math.abs(lastValue(fall.yNoDrag)),
+        fallDistanceDrag: Math.abs(lastValue(fall.yDrag)),
+        terminalSpeed: getTerminalVelocity({
+          mass: values.mass,
+          radius: values.radius,
+          dragCoeff: values.dragCoeff,
+          rho: env.rho,
+          gravity: env.gravity
+        })
+      };
+    });
+    return results;
+  });
+
+  return Object.entries(environments).map(([key, env]) => ({
+    key,
+    label: environmentLabels[key] || key,
+    gravity: env.gravity,
+    rho: env.rho,
+    ...projectileByKey[key],
+    ...fallByKey[key],
+    isCurrent: isClose(values.gravity2, env.gravity) && isClose(values.rho2, env.rho)
+  }));
+}
+
+function buildComparisonTakeaway(mode, rows, values) {
+  if (!rows.length) {
+    return '';
+  }
+
+  const incompleteRows = rows.filter((row) => row.hitStepLimit);
+
+  if (mode === 'objects') {
+    if (values.v0 === 0) {
+      const slowest = rows.reduce((best, row) => (row.terminalSpeed < best.terminalSpeed ? row : best), rows[0]);
+      if (!Number.isFinite(slowest.terminalSpeed)) {
+        return `At 0 m/s launch speed, horizontal range is 0 m for all presets. With vertical-fall air density rho = 0 kg/m^3, all objects fall ${formatNumber(slowest.fallDistanceNoDrag)} m in ${formatNumber(values.tMax, 1)} s regardless of mass.`;
+      }
+      return `At 0 m/s launch speed, horizontal range is 0 m for all presets. Under the current vertical-fall settings over ${formatNumber(values.tMax, 1)} s, ${slowest.label} has the lowest terminal speed (${formatNumber(slowest.terminalSpeed)} m/s) because drag slows lighter, lower-density objects more strongly.`;
+    }
+
+    if (incompleteRows.length > 0) {
+      if (incompleteRows.length === rows.length) {
+        return `Comparison incomplete: all ${rows.length} presets reached the ${maxIterations}-step launch cap before landing, so completed flight metrics and preset rankings are withheld. Increase the launch time step (dt) or lower launch speed to compare full flights.`;
+      }
+      const names = formatList(incompleteRows.map((row) => row.label));
+      return `Comparison incomplete: ${names} reached the ${maxIterations}-step launch cap before landing, so ranked drag-loss comparisons across all presets are withheld. Increase the launch time step (dt) to compare completed flights.`;
+    }
+
+    if (values.rho2 === 0) {
+      return `With launch air density rho = 0 kg/m^3, drag disappears and all four objects follow the same ideal path (${formatNumber(rows[0].rangeNoDrag)} m range, ${formatNumber(rows[0].flightNoDrag)} s flight time). Increase launch air density to compare how mass and size separate the trajectories.`;
+    }
+
+    const mostDrag = rows.reduce((best, row) => (row.rangeLossPct > best.rangeLossPct ? row : best), rows[0]);
+    const leastDrag = rows.reduce((best, row) => (row.rangeLossPct < best.rangeLossPct ? row : best), rows[0]);
+    return `Takeaway: With the same ${formatNumber(values.v0, 0)} m/s, ${formatNumber(values.angle, 0)} deg launch, ${mostDrag.label} loses ${formatNumber(mostDrag.rangeLossPct, 1)}% of its ideal range while ${leastDrag.label} loses ${formatNumber(leastDrag.rangeLossPct, 1)}%. Smaller mass-to-area ratio makes quadratic drag decelerate an object faster.`;
+  }
+
+  const earth = rows.find((row) => row.key === 'earth');
+  const moon = rows.find((row) => row.key === 'moon');
+  const vacuum = rows.find((row) => row.key === 'vacuum');
+
+  if (values.v0 === 0 && earth && moon) {
+    return `At 0 m/s launch speed, horizontal range is 0 m everywhere. Under the current vertical-fall object settings over ${formatNumber(values.tMax, 1)} s, the object drops ${formatNumber(earth.fallDistanceDrag)} m on Earth versus ${formatNumber(moon.fallDistanceDrag)} m on the Moon due to lower gravity.`;
+  }
+
+  if (incompleteRows.length > 0) {
+    if (incompleteRows.length === rows.length) {
+      return `Comparison incomplete: all ${rows.length} environments reached the ${maxIterations}-step launch cap before landing, so completed flight metrics and cross-environment rankings are withheld. Increase the launch time step (dt) or lower launch speed to compare full flights.`;
+    }
+    const names = formatList(incompleteRows.map((row) => row.label));
+    return `Comparison incomplete: ${names} reached the ${maxIterations}-step launch cap before landing, so cross-environment range ratios and rankings are withheld. Increase the launch time step (dt) to compare completed flights.`;
+  }
+
+  if (earth && moon && vacuum && earth.rangeDrag > 0) {
+    const ratio = moon.rangeDrag / earth.rangeDrag;
+    return `Takeaway: Compared with Earth (${formatNumber(earth.rangeDrag)} m with drag, ${formatNumber(earth.rangeLossPct, 1)}% loss), the Moon sends the same launch ${formatNumber(ratio, 1)}x farther (${formatNumber(moon.rangeDrag)} m) because gravity is weaker and air density is zero. Vacuum keeps Earth gravity (${formatNumber(vacuum.gravity, 1)} m/s^2) but removes drag loss.`;
+  }
+
+  return 'Takeaway: Lower gravity stretches flight time and range, while lower air density reduces the gap between ideal and drag-aware motion.';
+}
+
+function renderComparisonLabInvalid(message) {
+  const isObjects = comparisonLabState.mode === 'objects';
+  const lab = document.getElementById('comparisonLab');
+  const subtitle = document.getElementById('comparisonLabSubtitle');
+  const notice = document.getElementById('comparisonLabNotice');
+  const head = document.getElementById('comparisonLabHead');
+  const body = document.getElementById('comparisonLabBody');
+  const takeaway = document.getElementById('comparisonLabTakeaway');
+  const footnote = document.getElementById('comparisonLabFootnote');
+
+  comparisonLabState.isStale = true;
+  comparisonLabState.lastRenderedKey = null;
+
+  if (lab && lab.classList) {
+    lab.classList.add('is-invalid');
+  }
+  if (notice) {
+    notice.hidden = false;
+    notice.textContent = `Comparison paused: ${message}`;
+  }
+  if (subtitle) {
+    subtitle.textContent = 'Comparison paused until all simulation inputs are valid.';
+  }
+  if (head) {
+    head.innerHTML = getComparisonTableHeadHtml(isObjects);
+  }
+  if (body) {
+    body.innerHTML =
+      '<tr class="comparison-empty-row"><td colspan="6">Comparison values are unavailable while inputs have validation errors. Fix highlighted inputs to refresh.</td></tr>';
+  }
+  if (takeaway) {
+    takeaway.hidden = true;
+    takeaway.textContent = '';
+  }
+  if (footnote) {
+    footnote.textContent = 'Previous comparison numbers were cleared so stale values are not mistaken for current inputs.';
+  }
+}
+
+function renderComparisonLab(values) {
+  const mode = comparisonLabState.mode;
+  const isObjects = mode === 'objects';
+  const rows = isObjects ? buildObjectComparisonRows(values) : buildEnvironmentComparisonRows(values);
+  const renderKey = makeCacheKey([
+    mode,
+    isObjects ? getObjectProjectileKey(values) : getEnvironmentProjectileKey(values),
+    isObjects ? getObjectFallKey(values) : getEnvironmentFallKey(values),
+    rows.map((row) => (row.isCurrent ? '1' : '0')).join('')
+  ]);
+
+  if (!comparisonLabState.isStale && comparisonLabState.lastRenderedKey === renderKey) {
+    return;
+  }
+
+  const maxRange = rows.reduce((max, row) => {
+    const ideal = row.noDragHitStepLimit ? 0 : row.rangeNoDrag;
+    const drag = row.dragHitStepLimit ? 0 : row.rangeDrag;
+    return Math.max(max, ideal, drag);
+  }, 0);
+  const anyHitLimit = rows.some((row) => row.hitStepLimit);
+
+  const lab = document.getElementById('comparisonLab');
+  const notice = document.getElementById('comparisonLabNotice');
+  const subtitle = document.getElementById('comparisonLabSubtitle');
+  const caption = document.getElementById('comparisonLabCaption');
+  const head = document.getElementById('comparisonLabHead');
+  const body = document.getElementById('comparisonLabBody');
+  const takeaway = document.getElementById('comparisonLabTakeaway');
+  const footnote = document.getElementById('comparisonLabFootnote');
+
+  if (lab && lab.classList) {
+    lab.classList.remove('is-invalid');
+  }
+  if (notice) {
+    notice.hidden = true;
+    notice.textContent = '';
+  }
+  if (takeaway) {
+    takeaway.hidden = false;
+  }
+
+  subtitle.textContent = buildComparisonSubtitle(mode, values);
+  caption.textContent = isObjects
+    ? 'Comparison of classroom sports-ball presets: launch range, loss, and drag time use Projectile Launch settings; terminal speed uses Vertical Fall settings.'
+    : 'Comparison of Earth, Moon, Mars, and Vacuum: launch range, loss, and drag time use Projectile Launch object settings; terminal speed uses Vertical Fall object settings.';
+
+  head.innerHTML = getComparisonTableHeadHtml(isObjects);
+
+  body.innerHTML = rows
+    .map((row) => {
+      const idealWidth = !row.noDragHitStepLimit && maxRange > 0 ? Math.min(100, (row.rangeNoDrag / maxRange) * 100) : 0;
+      const dragWidth = !row.dragHitStepLimit && maxRange > 0 ? Math.min(100, (row.rangeDrag / maxRange) * 100) : 0;
+      const meta = isObjects
+        ? `${formatNumber(row.mass, 4)} kg, r=${formatNumber(row.radius, 4)} m, C=${formatNumber(row.dragCoeff, 2)}`
+        : `g=${formatNumber(row.gravity, 2)} m/s^2, rho=${formatNumber(row.rho, 2)} kg/m^3`;
+      const idealText = row.noDragHitStepLimit ? 'Ideal: step cap' : `Ideal ${formatNumber(row.rangeNoDrag)} m`;
+      const dragText = row.dragHitStepLimit ? 'Drag: step cap' : `Drag ${formatNumber(row.rangeDrag)} m`;
+      const lossText = row.hitStepLimit ? 'Incomplete' : `${formatNumber(row.rangeLossPct, 1)}%`;
+      const dragTimeText = row.dragHitStepLimit ? 'Step cap' : `${formatNumber(row.flightDrag)} s`;
+      const termText = Number.isFinite(row.terminalSpeed) ? `${formatNumber(row.terminalSpeed)} m/s` : 'No drag';
+      const currentBadge = row.isCurrent ? '<span class="comparison-current-tag">Current</span>' : '';
+      const capBadge = row.hitStepLimit ? '<span class="comparison-cap-tag">Step cap</span>' : '';
+      const rowClasses = [row.isCurrent ? 'is-current' : '', row.hitStepLimit ? 'is-incomplete' : '']
+        .filter(Boolean)
+        .join(' ');
+      const loadAttr = isObjects ? `data-load-preset="${row.key}"` : `data-load-environment="${row.key}"`;
+
+      return `<tr class="${rowClasses}">` +
+        `<td><span class="comparison-item-name">${row.label}${currentBadge}${capBadge}</span><span class="comparison-item-meta">${meta}</span></td>` +
+        `<td class="range-compare-cell">` +
+          `<div class="range-compare-values">` +
+            `<span class="range-val-ideal">${idealText}</span>` +
+            `<span class="range-val-drag">${dragText}</span>` +
+          `</div>` +
+          `<div class="range-bar-track" aria-hidden="true">` +
+            `<span class="range-bar-ideal" style="width:${formatNumber(idealWidth, 1)}%"></span>` +
+            `<span class="range-bar-drag" style="width:${formatNumber(dragWidth, 1)}%"></span>` +
+          `</div>` +
+        `</td>` +
+        `<td>${lossText}</td>` +
+        `<td>${dragTimeText}</td>` +
+        `<td>${termText}</td>` +
+        `<td><button class="comparison-load-btn" type="button" ${loadAttr}>Use</button></td>` +
+        `</tr>`;
+    })
+    .join('');
+
+  takeaway.textContent = buildComparisonTakeaway(mode, rows, values);
+  const scopeNote = `Launch columns use Projectile Launch settings (dt=${formatNumber(values.dt2, 3)} s); Vertical Fall v_term uses Vertical Fall settings (tMax=${formatNumber(values.tMax, 1)} s, dt=${formatNumber(values.dt, 3)} s). Quadratic drag only; no wind, lift, or spin.`;
+  footnote.textContent = anyHitLimit
+    ? `Note: rows marked "Step cap" reached the ${maxIterations}-step launch cap before landing; increase launch dt for completed flights. ${scopeNote}`
+    : scopeNote;
+
+  comparisonLabState.isStale = false;
+  comparisonLabState.lastRenderedKey = renderKey;
+}
+
+function setComparisonMode(mode, focusTab = false) {
+  comparisonLabState.mode = mode === 'environments' ? 'environments' : 'objects';
+  const objectsTab = document.getElementById('compareTabObjects');
+  const envTab = document.getElementById('compareTabEnvironments');
+  const panel = document.getElementById('comparisonLabPanel');
+  const isObjects = comparisonLabState.mode === 'objects';
+
+  objectsTab.classList.toggle('is-active', isObjects);
+  envTab.classList.toggle('is-active', !isObjects);
+  setAttrSafe(objectsTab, 'aria-selected', String(isObjects));
+  setAttrSafe(envTab, 'aria-selected', String(!isObjects));
+  setAttrSafe(objectsTab, 'tabindex', isObjects ? '0' : '-1');
+  setAttrSafe(envTab, 'tabindex', isObjects ? '-1' : '0');
+  setAttrSafe(panel, 'aria-labelledby', isObjects ? 'compareTabObjects' : 'compareTabEnvironments');
+
+  if (focusTab) {
+    const targetTab = isObjects ? objectsTab : envTab;
+    if (typeof targetTab.focus === 'function') {
+      targetTab.focus();
+    }
+  }
+
+  const values = readInputs();
+  const validation = validateInputs(values);
+  if (validation.valid) {
+    renderComparisonLab(values);
+  } else {
+    setStatus(validation.message, 'error');
+    renderComparisonLabInvalid(validation.message);
+  }
 }
 
 function setMetrics(id, metrics) {
@@ -452,10 +969,10 @@ function renderProjectile(values) {
     dt: values.dt2
   };
   const result = simulateProjectile(payload);
-  const rangeNoDrag = Math.max(...result.xNoDrag);
-  const rangeDrag = Math.max(...result.xDrag);
-  const apexNoDrag = Math.max(...result.yNoDrag);
-  const apexDrag = Math.max(...result.yDrag);
+  const rangeNoDrag = maxValue(result.xNoDrag);
+  const rangeDrag = maxValue(result.xDrag);
+  const apexNoDrag = maxValue(result.yNoDrag);
+  const apexDrag = maxValue(result.yDrag);
 
   updateChart(
     chartXY,
@@ -554,11 +1071,13 @@ function renderAll() {
 
   if (!validation.valid) {
     setStatus(validation.message, 'error');
+    renderComparisonLabInvalid(validation.message);
     return;
   }
 
   renderFall(values);
   renderProjectile(values);
+  renderComparisonLab(values);
   setStatus(`Updated with g=${formatNumber(values.gravity, 2)} m/s^2 for fall and g=${formatNumber(values.gravity2, 2)} m/s^2 for launch.`);
 }
 
@@ -566,7 +1085,13 @@ function scheduleAutoRun() {
   stopAnimation();
 
   if (!document.getElementById('autoRun').checked) {
-    setStatus('Auto update is paused. Press a run button to refresh the graphs.', 'warning');
+    const validation = validateInputs(readInputs());
+    if (!validation.valid) {
+      setStatus(validation.message, 'error');
+      renderComparisonLabInvalid(validation.message);
+    } else {
+      setStatus('Auto update is paused. Press a run button to refresh the graphs.', 'warning');
+    }
     return;
   }
 
@@ -803,10 +1328,12 @@ document.getElementById('runFall').addEventListener('click', () => {
   const validation = validateInputs(values);
   if (!validation.valid) {
     setStatus(validation.message, 'error');
+    renderComparisonLabInvalid(validation.message);
     return;
   }
 
   renderFall(values);
+  renderComparisonLab(values);
   setStatus('Vertical motion updated.');
 });
 
@@ -815,11 +1342,48 @@ document.getElementById('runProjectile').addEventListener('click', () => {
   const validation = validateInputs(values);
   if (!validation.valid) {
     setStatus(validation.message, 'error');
+    renderComparisonLabInvalid(validation.message);
     return;
   }
 
   renderProjectile(values);
+  renderComparisonLab(values);
   setStatus('Projectile path updated.');
+});
+
+document.querySelectorAll('[data-compare-mode]').forEach((tab) => {
+  tab.addEventListener('click', () => setComparisonMode(tab.dataset.compareMode));
+  tab.addEventListener('keydown', (event) => {
+    const key = event.key;
+    if (key === 'ArrowRight' || key === 'ArrowLeft' || key === 'Home' || key === 'End') {
+      event.preventDefault();
+      if (key === 'Home') {
+        setComparisonMode('objects', true);
+      } else if (key === 'End') {
+        setComparisonMode('environments', true);
+      } else {
+        setComparisonMode(comparisonLabState.mode === 'objects' ? 'environments' : 'objects', true);
+      }
+    }
+  });
+});
+
+document.getElementById('comparisonLabBody').addEventListener('click', (event) => {
+  const target = event.target;
+  if (!target || typeof target.closest !== 'function') {
+    return;
+  }
+
+  const button = target.closest('.comparison-load-btn');
+  if (!button) {
+    return;
+  }
+
+  if (button.dataset.loadPreset) {
+    applyPreset(button.dataset.loadPreset);
+  } else if (button.dataset.loadEnvironment) {
+    applyEnvironment(button.dataset.loadEnvironment);
+  }
 });
 
 document.getElementById('resetAll').addEventListener('click', resetAll);

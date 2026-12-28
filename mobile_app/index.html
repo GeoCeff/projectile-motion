@@ -195,6 +195,57 @@
         </div>
       </div>
 
+      <section id="comparisonLab" class="comparison-lab" aria-labelledby="comparisonLabTitle">
+        <div class="comparison-lab-header">
+          <div>
+            <h2 id="comparisonLabTitle">Preset Comparison Lab</h2>
+            <p id="comparisonLabSubtitle">Compare classroom sports-ball and environment presets using the current launch and vertical-fall settings.</p>
+          </div>
+          <div class="comparison-tabs" role="tablist" aria-label="Comparison mode">
+            <button
+              id="compareTabObjects"
+              class="comparison-tab is-active"
+              type="button"
+              role="tab"
+              aria-selected="true"
+              aria-controls="comparisonLabPanel"
+              tabindex="0"
+              data-compare-mode="objects"
+            >Objects</button>
+            <button
+              id="compareTabEnvironments"
+              class="comparison-tab"
+              type="button"
+              role="tab"
+              aria-selected="false"
+              aria-controls="comparisonLabPanel"
+              tabindex="-1"
+              data-compare-mode="environments"
+            >Environments</button>
+          </div>
+        </div>
+
+        <div id="comparisonLabPanel" role="tabpanel" aria-labelledby="compareTabObjects">
+          <div id="comparisonLabNotice" class="comparison-notice" role="alert" hidden></div>
+
+          <div class="comparison-legend" aria-label="Bar chart legend">
+            <span><i class="series-blue"></i> Launch ideal range (no drag)</span>
+            <span><i class="series-red"></i> Launch drag range (quadratic drag)</span>
+          </div>
+
+          <div class="comparison-table-wrap comparison-lab-table-wrap">
+            <table class="comparison-table comparison-lab-table">
+              <caption class="sr-only" id="comparisonLabCaption">Comparison of classroom sports-ball presets under the current launch and vertical-fall settings.</caption>
+              <thead id="comparisonLabHead"></thead>
+              <tbody id="comparisonLabBody"></tbody>
+            </table>
+          </div>
+
+          <p id="comparisonLabTakeaway" class="comparison-takeaway" aria-live="polite"></p>
+          <p id="comparisonLabFootnote" class="comparison-footnote"></p>
+        </div>
+      </section>
+
       <div class="graph-grid">
         <article class="graph-card">
           <div class="graph-title">

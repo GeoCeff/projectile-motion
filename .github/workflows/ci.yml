@@ -23,3 +23,5 @@ jobs:
 
       - name: Run free-fall unit tests
         run: node tests/freefall.test.js
+      - name: Run classroom comparison tests
+        run: node tests/comparison.test.js

@@ -24,6 +24,7 @@ This folder contains the static Projectile Motion Lab web app.
 - Projectile animation scrubber with live ideal and drag position markers.
 - Launch speed and angle sliders for faster exploration.
 - Comparison table for range, apex, flight time, and ending energy.
+- Interactive Preset Comparison Lab comparing all four object presets (Baseball, Tennis Ball, Ping Pong, Steel Ball) or all four environments (Earth, Moon, Mars, Vacuum) side by side with ideal vs drag bars, terminal speed, takeaway notes, and one-click `Use` buttons.
 - CSV export for further analysis in spreadsheets.
 - Per-chart PNG export for reports, slides, and lab writeups.
 
